@@ -81,9 +81,52 @@ def _strands(cand: np.ndarray, diag: float) -> np.ndarray:
     return keep[lab]
 
 
-def _assess(cands: dict[int, np.ndarray], conds: list[dict], diag: float) -> dict:
+def _lattice(gray: np.ndarray, exg: np.ndarray, hsv: np.ndarray, diag: float) -> np.ndarray:
+    """Lattice-tower body: grid cells crossed by many straight, grey/white steel edges running in at least
+    three directions. Tower members are as straight and bright as conductors, so without this mask they are
+    reported as wires. Thresholds set by eye on samples/drone3-6 (lattice) and drone1-2 (none found there)."""
+    H, W = gray.shape
+    segs = cv2.createLineSegmentDetector(cv2.LSD_REFINE_STD).detect(gray)[0]
+    if segs is None:
+        return np.zeros((H, W), bool)
+    segs = segs.reshape(-1, 4)
+    length = np.hypot(segs[:, 2] - segs[:, 0], segs[:, 3] - segs[:, 1])
+    mx = np.clip(((segs[:, 0] + segs[:, 2]) / 2).astype(int), 0, W - 1)
+    my = np.clip(((segs[:, 1] + segs[:, 3]) / 2).astype(int), 0, H - 1)
+    keep = (length >= 0.02 * diag) & (exg[my, mx] < 0.06) & (hsv[my, mx, 1] < 90)   # long-ish, steel-coloured
+    segs, length = segs[keep], length[keep]
+    direction = (np.degrees(np.arctan2(segs[:, 3] - segs[:, 1], segs[:, 2] - segs[:, 0])) % 180 // 30).astype(int)
+    cell = int(0.04 * diag)
+    gh, gw = H // cell + 1, W // cell + 1
+    count, dirs = np.zeros((gh, gw), np.int32), np.zeros((gh, gw, 6), bool)
+    for (x1, y1, x2, y2), a, l in zip(segs, direction, length):
+        for t in np.linspace(0, 1, max(2, int(l // (cell / 2)) + 1)):
+            cy, cx = int((y1 + t * (y2 - y1)) // cell), int((x1 + t * (x2 - x1)) // cell)
+            count[cy, cx] += 1
+            dirs[cy, cx, a] = True
+    dense = ((dirs.sum(axis=2) >= 3) & (count >= 3)).astype(np.uint8)
+    dense = cv2.morphologyEx(dense, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(dense)
+    big = np.zeros(n, bool)
+    big[1:] = stats[1:, cv2.CC_STAT_AREA] >= 4                # a tower covers several cells
+    grid = cv2.dilate(big[lab].astype(np.uint8), np.ones((3, 3), np.uint8))   # one cell of margin
+    return cv2.resize(grid, (gw * cell, gh * cell), interpolation=cv2.INTER_NEAREST)[:H, :W] > 0
+
+
+def _outside_len(c: dict, mask: np.ndarray) -> float:
+    """Length (px) of a fitted conductor that lies outside `mask`."""
+    xy = c["xy"]
+    xi = np.clip(np.round(xy[:, 0]).astype(int), 0, mask.shape[1] - 1)
+    yi = np.clip(np.round(xy[:, 1]).astype(int), 0, mask.shape[0] - 1)
+    return float(c["length_px"] * np.mean(~mask[yi, xi]))
+
+
+def _assess(cands: dict[int, np.ndarray], conds: list[dict], diag: float,
+            lattice: np.ndarray | None = None) -> dict:
     """How much of the photo's wire-like structure the detected conductors explain."""
     strands = _strands(cands[1], diag) | _strands(cands[-1], diag)
+    if lattice is not None:
+        strands &= ~lattice           # tower members are not wires that should have been found
     covered = np.zeros(strands.shape, np.uint8)
     for c in conds:
         cv2.polylines(covered, [c["xy"].astype(np.int32)], False, 1, max(9, int(0.012 * diag)))
@@ -356,6 +399,9 @@ def analyze(data: bytes) -> dict:
         best = max(c["brightness"] for c in bright)
         floor = min(160.0, float(np.percentile(gray, 90)))
         unique = [c for c in unique if c["polarity"] < 0 or c["brightness"] >= max(floor, 0.75 * best)]
+    # a real conductor leaves the tower and runs on outside it; a lattice member stays inside the tower body
+    lattice = _lattice(gray, exg, hsv, diag)
+    unique = [c for c in unique if _outside_len(c, lattice) >= 0.12 * diag]
 
     margin = 15
     attach = []
@@ -367,7 +413,7 @@ def analyze(data: bytes) -> dict:
     # a true attachment (insulator) sits near a pole; wire ends that merely fade out are not counted
     attach = [(ax, ay) for ax, ay in attach
               if any(x - 2 * w - 60 <= ax <= x + 3 * w + 60 and y - 2 * w - 60 <= ay <= y + h for x, y, w, h in poles)]
-    assessment = _assess(cands, unique, diag)
+    assessment = _assess(cands, unique, diag, lattice)
     inv = 1 / scale
     conductors = []
     for i, c in enumerate(unique):
