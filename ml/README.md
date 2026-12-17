@@ -18,7 +18,13 @@ A small U-Net that labels every pixel of a drone photo as **background**, **wire
 
 ## 1. Label your photos
 
-Use [LabelMe](https://github.com/wkentaro/labelme) (or CVAT / Label Studio exported as LabelMe JSON). For each photo:
+Use [LabelMe](https://github.com/wkentaro/labelme) (or CVAT / Label Studio exported as LabelMe JSON). Put the photos in `labels/` at the project root (git-ignored) and run, from the project root:
+
+```powershell
+labelme labels --config ml/labelme.yaml
+```
+
+`ml/labelme.yaml` sets the label list and turns on auto-save; passing it also avoids LabelMe failing when it can't create `~/.labelmerc`. For each photo:
 
 - **Wires:** draw a *linestrip* along each conductor, label `wire`. Follow sagging wires with several points. Include jumpers and earth wires.
 - **Structure:** draw a *polygon* around the tower body, each pole, crossarm and insulator string, label `tower`, `pole`, `crossarm` or `insulator`.

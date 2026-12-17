@@ -1,0 +1,6 @@
+# LabelMe settings for this project:  labelme labels --config ml/labelme.yaml
+# Labels match LABEL_MAP in ml/common.py. Draw wires as LineStrip, everything else as Polygon.
+auto_save: true
+with_image_data: false
+labels: [wire, tower, pole, crossarm, insulator, ignore]
+validate_label: exact

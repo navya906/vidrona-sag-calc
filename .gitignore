@@ -44,3 +44,6 @@ desktop.ini
 # ---------- ML ----------
 ml/data/
 ml/runs/
+
+# Labelling workspace (photos + LabelMe .json); prepare.py reads from here
+labels/
