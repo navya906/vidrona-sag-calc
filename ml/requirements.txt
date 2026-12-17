@@ -1,0 +1,6 @@
+torch>=2.2
+numpy>=2.0
+opencv-python-headless>=4.9
+scikit-image>=0.22
+onnx>=1.16          # export_onnx.py
+onnxruntime>=1.17   # running the exported model

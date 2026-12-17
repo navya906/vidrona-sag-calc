@@ -96,4 +96,4 @@ Interactive docs: [localhost:8000/docs](http://localhost:8000/docs). All request
 
 ## Roadmap
 
-Next: a trained wire/pole segmentation model (e.g. U-Net on the TTPLA dataset) for busy backgrounds. After that, stereo or photogrammetry across overlapping drone frames, so vegetation clearance becomes a true 3-D distance instead of a flag.
+Next: train the wire/structure segmentation model in `ml/` (see `ml/README.md`) for busy backgrounds such as lattice towers; the drone mode uses it automatically once `backend/models/wires.onnx` exists. After that, stereo or photogrammetry across overlapping drone frames, so vegetation clearance becomes a true 3-D distance instead of a flag.

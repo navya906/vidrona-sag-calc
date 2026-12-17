@@ -41,3 +41,6 @@ logs/
 .DS_Store
 Thumbs.db
 desktop.ini
+# ---------- ML ----------
+ml/data/
+ml/runs/

@@ -22,6 +22,8 @@ import numpy as np
 from skimage.filters import sato
 from skimage.morphology import skeletonize
 
+import wire_model
+
 MAX_SIDE = 1600
 # Below this share of the photo's long, smooth line structure explained by the detected conductors, the
 # result is reported as low confidence and no conductor is called "Clear". Demo assumption, set from test
@@ -56,6 +58,13 @@ def _candidates(gray: np.ndarray, hsv: np.ndarray, exg: np.ndarray, dark: bool =
     mask = mask.astype(np.uint8)
     n, lab, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     keep = stats[:, cv2.CC_STAT_AREA] >= 40
+    keep[0] = False
+    return keep[lab].astype(np.uint8) * 255
+
+
+def _keep_large(mask: np.ndarray, min_area: int = 40) -> np.ndarray:
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    keep = stats[:, cv2.CC_STAT_AREA] >= min_area
     keep[0] = False
     return keep[lab].astype(np.uint8) * 255
 
@@ -263,6 +272,7 @@ def _finish(fit: tuple, gray: np.ndarray, polarity: int) -> dict | None:
     xy = c0 + np.outer(uu, d) + np.outer(vv, n)
 
     # contrast test: wire brighter (polarity +1) or darker (-1) than both sides - rejects pole / roof edges.
+    # Skipped for polarity 0 (wire mask from the learned model, which already tells wires from edges).
     # Normals are taken from the local tangent so the test also holds along a curved wire.
     us = np.linspace(u[0], u[-1], 120)
     vs = np.polyval(coef, us)
@@ -272,17 +282,17 @@ def _finish(fit: tuple, gray: np.ndarray, polarity: int) -> dict | None:
     nrm = np.c_[-tang[:, 1], tang[:, 0]]
     sample = lambda o: _sample(gray, base[:, 0] + nrm[:, 0] * o, base[:, 1] + nrm[:, 1] * o)
     centre, side_a, side_b = sample(0), sample(9), sample(-9)
-    if np.mean((polarity * (centre - side_a) > 12) & (polarity * (centre - side_b) > 12)) < 0.45:
+    if polarity and np.mean((polarity * (centre - side_a) > 12) & (polarity * (centre - side_b) > 12)) < 0.45:
         return None
 
     stack = [sample(o) for o in range(-3, 4)]
-    ridge_br = np.max(stack, axis=0) if polarity > 0 else np.min(stack, axis=0)
+    ridge_br = np.max(stack, axis=0) if polarity >= 0 else np.min(stack, axis=0)
 
     # apparent width (FWHM of perpendicular profile), median over the wire
     widths = []
     for p, q in zip(base[::6], nrm[::6]):
         offs = np.arange(-12, 13)
-        prof = polarity * _sample(gray, p[0] + q[0] * offs, p[1] + q[1] * offs)
+        prof = (polarity or 1) * _sample(gray, p[0] + q[0] * offs, p[1] + q[1] * offs)
         half = (prof.max() + np.median(prof)) / 2
         widths.append(int(np.sum(prof > half)))
     return {"xy": xy, "d": d, "n": n, "c0": c0, "coef": coef, "u0": float(u[0]), "u1": float(u[-1]),
@@ -367,8 +377,13 @@ def analyze(data: bytes) -> dict:
     exg = _excess_green(img)
     conds: list[dict] = []
     cands: dict[int, np.ndarray] = {}
-    for polarity in (1, -1):              # bright wires first, then dark wires against a pale sky
-        cand = cands[polarity] = _candidates(gray, hsv, exg, dark=polarity < 0)
+    seg = wire_model.segment(img) if wire_model.available() else None
+    if seg is not None:                   # learned model: one wire mask, no bright / dark passes
+        cands[1], cands[-1] = _keep_large((seg == wire_model.WIRE).astype(np.uint8) * 255), np.zeros_like(gray)
+        passes = [(0, cands[1])]
+    else:
+        passes = [(p, cands.setdefault(p, _candidates(gray, hsv, exg, dark=p < 0))) for p in (1, -1)]
+    for polarity, cand in passes:         # rules: bright wires first, then dark wires against a pale sky
         lines = cv2.HoughLinesP(cand, 1, np.pi / 360, threshold=70, minLineLength=int(0.08 * diag), maxLineGap=20)
         if lines is None:
             continue
@@ -400,7 +415,10 @@ def analyze(data: bytes) -> dict:
         floor = min(160.0, float(np.percentile(gray, 90)))
         unique = [c for c in unique if c["polarity"] < 0 or c["brightness"] >= max(floor, 0.75 * best)]
     # a real conductor leaves the tower and runs on outside it; a lattice member stays inside the tower body
-    lattice = _lattice(gray, exg, hsv, diag)
+    if seg is not None:
+        lattice = cv2.dilate((seg == wire_model.STRUCTURE).astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
+    else:
+        lattice = _lattice(gray, exg, hsv, diag)
     unique = [c for c in unique if _outside_len(c, lattice) >= 0.12 * diag]
 
     margin = 15
