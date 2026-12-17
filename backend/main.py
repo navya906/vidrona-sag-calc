@@ -75,6 +75,10 @@ def analyze_photo(file: UploadFile = File(...)) -> dict:
         raise HTTPException(422, str(e)) from e
 
 
-DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+ROOT = Path(__file__).resolve().parent.parent
+SAMPLES = ROOT / "samples"          # single copy of the demo photos; the frontend's sample buttons fetch /samples/*
+if SAMPLES.is_dir():
+    app.mount("/samples", StaticFiles(directory=SAMPLES), name="samples")
+DIST = ROOT / "frontend" / "dist"
 if DIST.is_dir():
     app.mount("/", StaticFiles(directory=DIST, html=True), name="app")
