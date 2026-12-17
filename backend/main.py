@@ -22,6 +22,10 @@ from schemas import CalcRequest, CalcResult, Meta, PhotoResult, VectorizeResult
 MAX_UPLOAD = 15 * 1024 * 1024
 
 app = FastAPI(title="Sag & Clearance Analyser", version="1.1.0")
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"], allow_methods=["GET", "POST"],
                    allow_headers=["*"])
 
